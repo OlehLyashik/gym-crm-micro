@@ -15,7 +15,6 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDate;
 import java.util.List;
 
-/** Single entry point of the trainee web layer. */
 @Component
 public class TraineeFacade {
 
@@ -33,31 +32,31 @@ public class TraineeFacade {
         return traineeService.createProfile(request);
     }
 
-    public TraineeProfileResponse getByUsername(String authUsername, String authPassword, String targetUsername) {
-        return traineeService.getByUsername(authUsername, authPassword, targetUsername);
+    public TraineeProfileResponse getByUsername(String authUsername, String targetUsername) {
+        return traineeService.getByUsername(authUsername, targetUsername);
     }
 
-    public UpdateTraineeProfileResponse updateProfile(String authUsername, String authPassword, UpdateTraineeProfileRequest request) {
-        return traineeService.updateProfile(authUsername, authPassword, request);
+    public UpdateTraineeProfileResponse updateProfile(String authUsername, UpdateTraineeProfileRequest request) {
+        return traineeService.updateProfile(authUsername, request);
     }
 
-    public void deleteByUsername(String authUsername, String authPassword, String targetUsername) {
-        traineeService.deleteByUsername(authUsername, authPassword, targetUsername);
+    public void deleteByUsername(String authUsername, String targetUsername) {
+        traineeService.deleteByUsername(authUsername, targetUsername);
     }
 
-    public List<TrainerSummaryResponse> getNotAssignedToTrainee(String authUsername, String authPassword, String targetUsername) {
-        return trainerService.getNotAssignedToTrainee(authUsername, authPassword, targetUsername);
+    public List<TrainerSummaryResponse> getNotAssignedToTrainee(String authUsername, String targetUsername) {
+        return trainerService.getNotAssignedToTrainee(authUsername, targetUsername);
     }
 
-    public List<TrainerSummaryResponse> updateTrainersList(String authUsername, String authPassword, String targetUsername, List<String> trainerUsernames) {
-        return traineeService.updateTrainersList(authUsername, authPassword, targetUsername, trainerUsernames);
+    public List<TrainerSummaryResponse> updateTrainersList(String authUsername, String targetUsername, List<String> trainerUsernames) {
+        return traineeService.updateTrainersList(authUsername, targetUsername, trainerUsernames);
     }
 
-    public List<TraineeTrainingResponse> getTraineeTrainings(String authUsername, String authPassword, String targetUsername, LocalDate periodFrom, LocalDate periodTo, String trainerName, String trainingType) {
-        return trainingService.getTraineeTrainings(authUsername, authPassword, targetUsername, periodFrom, periodTo, trainerName, trainingType);
+    public List<TraineeTrainingResponse> getTraineeTrainings(String authUsername, String targetUsername, LocalDate periodFrom, LocalDate periodTo, String trainerName, String trainingType) {
+        return trainingService.getTraineeTrainings(authUsername, targetUsername, periodFrom, periodTo, trainerName, trainingType);
     }
 
-    public void activateOrDeactivate(String authUsername, String authPassword, String targetUsername, boolean active) {
-        traineeService.activateOrDeactivate(authUsername, authPassword, targetUsername, active);
+    public void activateOrDeactivate(String authUsername, String targetUsername, boolean active) {
+        traineeService.activateOrDeactivate(authUsername, targetUsername, active);
     }
 }

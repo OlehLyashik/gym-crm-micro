@@ -1,9 +1,10 @@
 package com.epam.gym.controller;
 
 import com.epam.gym.dto.request.ChangePasswordRequest;
+import com.epam.gym.dto.request.LoginRequest;
+import com.epam.gym.exception.AccountLockedException;
 import com.epam.gym.exception.AuthenticationException;
 import com.epam.gym.exception.GlobalExceptionHandler;
-import com.epam.gym.security.AuthCredentialsArgumentResolver;
 import com.epam.gym.service.AuthService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
@@ -15,15 +16,17 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
+import java.util.List;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @ExtendWith(MockitoExtension.class)
@@ -35,39 +38,78 @@ class AuthControllerTest {
     @Mock private AuthService authService;
     @InjectMocks private AuthController authController;
 
-    private String basicAuth(String user, String pass) {
-        return "Basic " + Base64.getEncoder().encodeToString((user + ":" + pass).getBytes(StandardCharsets.UTF_8));
+    private UsernamePasswordAuthenticationToken principal(String username) {
+        return new UsernamePasswordAuthenticationToken(username, null, List.of());
     }
 
     @BeforeEach
     void setUp() {
         objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
         mockMvc = MockMvcBuilders.standaloneSetup(authController)
-                .setCustomArgumentResolvers(new AuthCredentialsArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(objectMapper))
                 .build();
     }
 
     @Test
-    void loginAndChangePassword_shouldReturnExpectedStatuses() throws Exception {
-        mockMvc.perform(get("/api/v1/auth/login")
-                        .header("Authorization", basicAuth("Oleh.Liashyk", "secret1234")))
-                .andExpect(status().isOk());
+    void login_shouldReturnExpectedStatuses() throws Exception {
+        when(authService.login("Oleh.Liashyk", "secret1234")).thenReturn("jwt-token-123");
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest("Oleh.Liashyk", "secret1234"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").value("jwt-token-123"));
 
-        doThrow(new AuthenticationException("Invalid")).when(authService).login("Oleh.Liashyk", "wrong");
-        mockMvc.perform(get("/api/v1/auth/login")
-                        .header("Authorization", basicAuth("Oleh.Liashyk", "wrong")))
+        when(authService.login("Oleh.Liashyk", "wrong")).thenThrow(new AuthenticationException("Invalid"));
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest("Oleh.Liashyk", "wrong"))))
                 .andExpect(status().isUnauthorized());
 
+        when(authService.login("Oleh.Liashyk", "locked")).thenThrow(new AccountLockedException("Locked"));
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest("Oleh.Liashyk", "locked"))))
+                .andExpect(status().isLocked());
+    }
+
+    @Test
+    void changePassword_shouldWorkForTokenOwner() throws Exception {
         ChangePasswordRequest req = new ChangePasswordRequest("Oleh.Liashyk", "oldPass123", "newPass123");
+
         mockMvc.perform(put("/api/v1/auth/login")
+                        .principal(principal("Oleh.Liashyk"))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(status().isOk());
-        verify(authService).changePassword("Oleh.Liashyk", "oldPass123", "newPass123");
 
-        mockMvc.perform(get("/api/v1/auth/login"))
-                .andExpect(status().isUnauthorized());
+        verify(authService).changePassword("Oleh.Liashyk", "oldPass123", "newPass123");
+    }
+
+    @Test
+    void changePassword_shouldRejectAnotherUsersPassword() throws Exception {
+        ChangePasswordRequest req = new ChangePasswordRequest("Oleh.Liashyk", "guess12345", "newPass123");
+
+        mockMvc.perform(put("/api/v1/auth/login")
+                        .principal(principal("Other.User"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isForbidden());
+
+        verify(authService, never()).changePassword(any(), any(), any());
+    }
+
+    @Test
+    void changePassword_shouldRejectTooShortNewPassword() throws Exception {
+        ChangePasswordRequest req = new ChangePasswordRequest("Oleh.Liashyk", "oldPass123", "short");
+
+        mockMvc.perform(put("/api/v1/auth/login")
+                        .principal(principal("Oleh.Liashyk"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("New password must be at least 8 characters"));
+
+        verify(authService, never()).changePassword(any(), any(), any());
     }
 }

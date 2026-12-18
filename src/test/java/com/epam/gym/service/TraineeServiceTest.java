@@ -14,6 +14,7 @@ import com.epam.gym.entity.User;
 import com.epam.gym.exception.AccessDeniedException;
 import com.epam.gym.exception.EntityNotFoundException;
 import com.epam.gym.exception.ValidationException;
+import com.epam.gym.security.JwtService;
 import com.epam.gym.util.CredentialsGenerator;
 import com.epam.gym.util.DtoMapper;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -36,6 +37,8 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class TraineeServiceTest {
 
+    private static final String SECRET = "Y3VzdG9tLWd5bS1jcm0tc2VjcmV0LWtleS1mb3Itand0LXNpZ25pbmctMjAyNi1zZWN1cmU=";
+
     @Mock private TraineeDao traineeDao;
     @Mock private TrainerDao trainerDao;
     @Mock private UserDao userDao;
@@ -48,18 +51,19 @@ class TraineeServiceTest {
     void setUp() {
         traineeService = new TraineeService(
                 traineeDao, trainerDao, userDao, authService, credentialsGenerator,
-                new DtoMapper(), new GymMetricsService(new SimpleMeterRegistry())
+                new DtoMapper(), new GymMetricsService(new SimpleMeterRegistry()),
+                new JwtService(SECRET, 60_000L)
         );
     }
 
-    private Trainee buildTrainee(String username, String password, boolean active) {
+    private Trainee buildTrainee(String username, boolean active) {
         Trainee t = new Trainee();
-        t.setUser(new User("Oleh", "Liashyk", username, password, active));
+        t.setUser(new User("Oleh", "Liashyk", username, "hashed", active));
         return t;
     }
 
     @Test
-    void createProfile_shouldReturnGeneratedCredentials() {
+    void createProfile_shouldReturnGeneratedCredentialsAndToken() {
         when(credentialsGenerator.generateUsername(eq("Oleh"), eq("Liashyk"), any())).thenReturn("Oleh.Liashyk");
         when(credentialsGenerator.generatePassword()).thenReturn("Pass123456");
         when(authService.hashPassword("Pass123456")).thenReturn("$2a$10$hashed");
@@ -69,37 +73,37 @@ class TraineeServiceTest {
                 new TraineeRegistrationRequest("Oleh", "Liashyk", LocalDate.of(1992, 1, 1), "Varash")
         );
         assertEquals("Oleh.Liashyk", res.username());
+        assertNotNull(res.token());
         verify(traineeDao).save(any(Trainee.class));
     }
 
     @Test
     void crudAndTrainersOperations_shouldWork() {
-        Trainee trainee = buildTrainee("Oleh.Liashyk", "pass", true);
-        when(authService.authenticateTrainee("Oleh.Liashyk", "pass")).thenReturn(trainee);
+        Trainee trainee = buildTrainee("Oleh.Liashyk", true);
         when(traineeDao.findByUsername("Oleh.Liashyk")).thenReturn(Optional.of(trainee));
         when(traineeDao.save(trainee)).thenReturn(trainee);
 
-        assertEquals("Oleh", traineeService.getByUsername("Oleh.Liashyk", "pass", "Oleh.Liashyk").firstName());
-        assertThrows(AccessDeniedException.class, () -> traineeService.getByUsername("Oleh.Liashyk", "pass", "Other"));
+        assertEquals("Oleh", traineeService.getByUsername("Oleh.Liashyk", "Oleh.Liashyk").firstName());
+        assertThrows(AccessDeniedException.class, () -> traineeService.getByUsername("Oleh.Liashyk", "Other"));
 
-        var updated = traineeService.updateProfile("Oleh.Liashyk", "pass",
+        var updated = traineeService.updateProfile("Oleh.Liashyk",
                 new UpdateTraineeProfileRequest("Oleh.Liashyk", "New", "Name", null, "Kyiv", false));
         assertEquals("Kyiv", updated.address());
 
-        assertThrows(ValidationException.class, () -> traineeService.activateOrDeactivate("Oleh.Liashyk", "pass", "Oleh.Liashyk", false));
-        traineeService.activateOrDeactivate("Oleh.Liashyk", "pass", "Oleh.Liashyk", true);
+        assertThrows(ValidationException.class, () -> traineeService.activateOrDeactivate("Oleh.Liashyk", "Oleh.Liashyk", false));
+        traineeService.activateOrDeactivate("Oleh.Liashyk", "Oleh.Liashyk", true);
         assertTrue(trainee.getUser().getIsActive());
 
         Trainer tr1 = new Trainer();
         tr1.setUser(new User("John", "Doe", "John.Doe", "1", true));
         tr1.setSpecialization(new TrainingType(1L, "Fitness"));
         when(trainerDao.findByUsernames(Set.of("John.Doe"))).thenReturn(List.of(tr1));
-        assertEquals(1, traineeService.updateTrainersList("Oleh.Liashyk", "pass", "Oleh.Liashyk", List.of("John.Doe")).size());
+        assertEquals(1, traineeService.updateTrainersList("Oleh.Liashyk", "Oleh.Liashyk", List.of("John.Doe")).size());
 
         when(trainerDao.findByUsernames(Set.of("Missing"))).thenReturn(List.of());
-        assertThrows(EntityNotFoundException.class, () -> traineeService.updateTrainersList("Oleh.Liashyk", "pass", "Oleh.Liashyk", List.of("Missing")));
+        assertThrows(EntityNotFoundException.class, () -> traineeService.updateTrainersList("Oleh.Liashyk", "Oleh.Liashyk", List.of("Missing")));
 
-        traineeService.deleteByUsername("Oleh.Liashyk", "pass", "Oleh.Liashyk");
+        traineeService.deleteByUsername("Oleh.Liashyk", "Oleh.Liashyk");
         verify(traineeDao).delete(trainee);
     }
 }

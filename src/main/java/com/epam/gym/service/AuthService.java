@@ -1,66 +1,84 @@
 package com.epam.gym.service;
 
 import com.epam.gym.actuator.GymMetricsService;
-import com.epam.gym.dao.TraineeDao;
-import com.epam.gym.dao.TrainerDao;
 import com.epam.gym.dao.UserDao;
-import com.epam.gym.entity.Trainee;
-import com.epam.gym.entity.Trainer;
 import com.epam.gym.entity.User;
+import com.epam.gym.exception.AccountLockedException;
 import com.epam.gym.exception.AuthenticationException;
+import com.epam.gym.security.BruteForceProtectorService;
+import com.epam.gym.security.JwtService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AuthService {
+
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
-    private final TraineeDao traineeDao;
-    private final TrainerDao trainerDao;
+    private static final String DEFAULT_ROLE = "ROLE_USER";
+
     private final UserDao userDao;
     private final PasswordEncoder passwordEncoder;
     private final GymMetricsService metricsService;
+    private final BruteForceProtectorService bruteForceProtector;
+    private final JwtService jwtService;
+    private final AuthenticationManager authenticationManager;
 
     public AuthService(
-            TraineeDao traineeDao,
-            TrainerDao trainerDao,
             UserDao userDao,
             PasswordEncoder passwordEncoder,
-            GymMetricsService metricsService
+            GymMetricsService metricsService,
+            BruteForceProtectorService bruteForceProtector,
+            JwtService jwtService,
+            AuthenticationManager authenticationManager
     ) {
-        this.traineeDao = traineeDao;
-        this.trainerDao = trainerDao;
         this.userDao = userDao;
         this.passwordEncoder = passwordEncoder;
         this.metricsService = metricsService;
+        this.bruteForceProtector = bruteForceProtector;
+        this.jwtService = jwtService;
+        this.authenticationManager = authenticationManager;
     }
 
     public String hashPassword(String rawPassword) {
         return passwordEncoder.encode(rawPassword);
     }
 
-    private boolean matchesPassword(String rawPassword, String storedPassword) {
-        if (rawPassword == null || storedPassword == null) {
-            return false;
-        }
-        return passwordEncoder.matches(rawPassword, storedPassword);
-    }
-
     @Transactional(readOnly = true)
-    public void login(String username, String password) {
-        log.debug("Authenticating user login: {}", username);
-        User user = userDao.findByUsername(username)
-                .orElseThrow(() -> {
-                    metricsService.incrementAuthFailures();
-                    return new AuthenticationException("Invalid username or password");
-                });
-        if (!Boolean.TRUE.equals(user.getIsActive()) || !matchesPassword(password, user.getPassword())) {
-            log.warn("Login failed for user: {}", username);
-            metricsService.incrementAuthFailures();
-            throw new AuthenticationException("Invalid username or password");
+    public String login(String username, String password) {
+        if (bruteForceProtector.isBlocked(username)) {
+            long seconds = bruteForceProtector.getRemainingLockSeconds(username);
+            throw new AccountLockedException(
+                    "User account is temporarily locked due to too many failed attempts. Try again in " + seconds + " seconds."
+            );
         }
+
+        Authentication authentication;
+        try {
+            // Spring Security does the work: CustomUserDetailsService + DaoAuthenticationProvider
+            // (BCrypt check, disabled-account check).
+            authentication = authenticationManager.authenticate(
+                    new UsernamePasswordAuthenticationToken(username, password));
+        } catch (org.springframework.security.core.AuthenticationException ex) {
+            // BadCredentialsException, DisabledException, ... are all reported identically.
+            throw failLogin(username);
+        }
+
+        String canonicalUsername = authentication.getName();
+        String role = authentication.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .findFirst()
+                .orElse(DEFAULT_ROLE);
+
+        bruteForceProtector.loginSucceeded(username);
+        log.info("User {} logged in successfully with role {}", canonicalUsername, role);
+        return jwtService.generateToken(canonicalUsername, role);
     }
 
     @Transactional
@@ -78,50 +96,17 @@ public class AuthService {
         log.info("Password updated for user: {}", username);
     }
 
-    @Transactional(readOnly = true)
-    public Trainee authenticateTrainee(String username, String password) {
-        log.debug("Authenticating trainee: {}", username);
-        Trainee trainee = traineeDao.findByUsername(username)
-                .orElseThrow(() -> {
-                    metricsService.incrementAuthFailures();
-                    return new AuthenticationException("Invalid trainee username or password");
-                });
-        if (!Boolean.TRUE.equals(trainee.getUser().getIsActive())
-                || !matchesPassword(password, trainee.getUser().getPassword())) {
-            log.warn("Authentication failed for trainee: {}", username);
-            metricsService.incrementAuthFailures();
-            throw new AuthenticationException("Invalid trainee username or password");
-        }
-        return trainee;
+    private AuthenticationException failLogin(String username) {
+        bruteForceProtector.loginFailed(username);
+        metricsService.incrementAuthFailures();
+        log.warn("Login failed for user: {}", username);
+        return new AuthenticationException("Invalid username or password");
     }
 
-    @Transactional(readOnly = true)
-    public Trainer authenticateTrainer(String username, String password) {
-        log.debug("Authenticating trainer: {}", username);
-        Trainer trainer = trainerDao.findByUsername(username)
-                .orElseThrow(() -> {
-                    metricsService.incrementAuthFailures();
-                    return new AuthenticationException("Invalid trainer username or password");
-                });
-        if (!Boolean.TRUE.equals(trainer.getUser().getIsActive())
-                || !matchesPassword(password, trainer.getUser().getPassword())) {
-            log.warn("Authentication failed for trainer: {}", username);
-            metricsService.incrementAuthFailures();
-            throw new AuthenticationException("Invalid trainer username or password");
+    private boolean matchesPassword(String rawPassword, String storedPassword) {
+        if (rawPassword == null || storedPassword == null) {
+            return false;
         }
-        return trainer;
-    }
-
-    @Transactional(readOnly = true)
-    public void authenticateAnyParticipant(String username, String password) {
-        User user = userDao.findByUsername(username)
-                .orElseThrow(() -> {
-                    metricsService.incrementAuthFailures();
-                    return new AuthenticationException("Invalid username or password");
-                });
-        if (!Boolean.TRUE.equals(user.getIsActive()) || !matchesPassword(password, user.getPassword())) {
-            metricsService.incrementAuthFailures();
-            throw new AuthenticationException("Invalid username or password");
-        }
+        return passwordEncoder.matches(rawPassword, storedPassword);
     }
 }

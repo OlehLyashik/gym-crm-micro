@@ -32,7 +32,6 @@ public class TrainingService {
     private final TraineeDao traineeDao;
     private final TrainerDao trainerDao;
     private final TrainingTypeDao trainingTypeDao;
-    private final AuthService authService;
     private final DtoMapper dtoMapper;
     private final GymMetricsService metricsService;
 
@@ -41,7 +40,6 @@ public class TrainingService {
             TraineeDao traineeDao,
             TrainerDao trainerDao,
             TrainingTypeDao trainingTypeDao,
-            AuthService authService,
             DtoMapper dtoMapper,
             GymMetricsService metricsService
     ) {
@@ -49,19 +47,12 @@ public class TrainingService {
         this.traineeDao = traineeDao;
         this.trainerDao = trainerDao;
         this.trainingTypeDao = trainingTypeDao;
-        this.authService = authService;
         this.dtoMapper = dtoMapper;
         this.metricsService = metricsService;
     }
 
     @Transactional
-    public void addTraining(
-            String authUsername,
-            String authPassword,
-            AddTrainingRequest request
-    ) {
-        authService.authenticateAnyParticipant(authUsername, authPassword);
-
+    public void addTraining(String authUsername, AddTrainingRequest request) {
         boolean isParticipant = authUsername.equals(request.traineeUsername())
                 || authUsername.equals(request.trainerUsername());
         if (!isParticipant) {
@@ -90,15 +81,13 @@ public class TrainingService {
     @Transactional(readOnly = true)
     public List<TraineeTrainingResponse> getTraineeTrainings(
             String authUsername,
-            String authPassword,
             String targetTraineeUsername,
             LocalDate fromDate,
             LocalDate toDate,
             String trainerName,
             String trainingTypeName
     ) {
-        Trainee authenticated = authService.authenticateTrainee(authUsername, authPassword);
-        if (!authenticated.getUser().getUsername().equals(targetTraineeUsername)) {
+        if (!authUsername.equals(targetTraineeUsername)) {
             throw new AccessDeniedException("Access denied to another trainee's trainings");
         }
         return trainingDao.findTraineeTrainingsByCriteria(
@@ -111,14 +100,12 @@ public class TrainingService {
     @Transactional(readOnly = true)
     public List<TrainerTrainingResponse> getTrainerTrainings(
             String authUsername,
-            String authPassword,
             String targetTrainerUsername,
             LocalDate fromDate,
             LocalDate toDate,
             String traineeName
     ) {
-        Trainer authenticated = authService.authenticateTrainer(authUsername, authPassword);
-        if (!authenticated.getUser().getUsername().equals(targetTrainerUsername)) {
+        if (!authUsername.equals(targetTrainerUsername)) {
             throw new AccessDeniedException("Access denied to another trainer's trainings");
         }
         return trainingDao.findTrainerTrainingsByCriteria(
@@ -129,8 +116,7 @@ public class TrainingService {
     }
 
     @Transactional(readOnly = true)
-    public List<TrainingTypeResponse> getAllTrainingTypes(String authUsername, String authPassword) {
-        authService.authenticateAnyParticipant(authUsername, authPassword);
+    public List<TrainingTypeResponse> getAllTrainingTypes() {
         return trainingTypeDao.findAll().stream()
                 .map(dtoMapper::toTrainingType)
                 .toList();

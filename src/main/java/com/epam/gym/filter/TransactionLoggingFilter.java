@@ -28,7 +28,7 @@ public class TransactionLoggingFilter extends OncePerRequestFilter {
     public static final String MDC_KEY = "transactionId";
 
     private static final Pattern SENSITIVE_JSON_PATTERN = Pattern.compile(
-            "(\"(?:password|oldPassword|newPassword)\"\\s*:\\s*\")([^\"]*)(\")",
+            "(\"(?:password|oldPassword|newPassword|token)\"\\s*:\\s*\")((?:[^\"\\\\]|\\\\.)*)(\")",
             Pattern.CASE_INSENSITIVE
     );
 

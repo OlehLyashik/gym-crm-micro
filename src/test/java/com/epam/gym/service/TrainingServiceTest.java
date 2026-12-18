@@ -31,14 +31,13 @@ class TrainingServiceTest {
     @Mock private TraineeDao traineeDao;
     @Mock private TrainerDao trainerDao;
     @Mock private TrainingTypeDao trainingTypeDao;
-    @Mock private AuthService authService;
 
     private TrainingService trainingService;
 
     @BeforeEach
     void setUp() {
         trainingService = new TrainingService(
-                trainingDao, traineeDao, trainerDao, trainingTypeDao, authService,
+                trainingDao, traineeDao, trainerDao, trainingTypeDao,
                 new DtoMapper(), new GymMetricsService(new SimpleMeterRegistry())
         );
     }
@@ -55,11 +54,11 @@ class TrainingServiceTest {
         when(traineeDao.findByUsername("Oleh.Liashyk")).thenReturn(Optional.of(trainee));
         when(trainerDao.findByUsername("John.Doe")).thenReturn(Optional.of(trainer));
 
-        trainingService.addTraining("Oleh.Liashyk", "pass1",
+        trainingService.addTraining("Oleh.Liashyk",
                 new AddTrainingRequest("Oleh.Liashyk", "John.Doe", "Morning Cardio", LocalDate.of(2026, 12, 4), 60));
         verify(trainingDao).save(any(Training.class));
 
-        assertThrows(AccessDeniedException.class, () -> trainingService.addTraining("Stranger", "pass",
+        assertThrows(AccessDeniedException.class, () -> trainingService.addTraining("Stranger",
                 new AddTrainingRequest("Oleh.Liashyk", "John.Doe", "Morning Cardio", LocalDate.now(), 60)));
 
         Training tr = new Training();
@@ -70,15 +69,13 @@ class TrainingServiceTest {
         tr.setTrainingDate(LocalDate.of(2026, 12, 4));
         tr.setTrainingDuration(45);
 
-        when(authService.authenticateTrainee("Oleh.Liashyk", "pass1")).thenReturn(trainee);
         when(trainingDao.findTraineeTrainingsByCriteria("Oleh.Liashyk", null, null, null, null)).thenReturn(List.of(tr));
-        assertEquals(1, trainingService.getTraineeTrainings("Oleh.Liashyk", "pass1", "Oleh.Liashyk", null, null, null, null).size());
+        assertEquals(1, trainingService.getTraineeTrainings("Oleh.Liashyk", "Oleh.Liashyk", null, null, null, null).size());
 
-        when(authService.authenticateTrainer("John.Doe", "pass2")).thenReturn(trainer);
         when(trainingDao.findTrainerTrainingsByCriteria("John.Doe", null, null, null)).thenReturn(List.of(tr));
-        assertEquals(1, trainingService.getTrainerTrainings("John.Doe", "pass2", "John.Doe", null, null, null).size());
+        assertEquals(1, trainingService.getTrainerTrainings("John.Doe", "John.Doe", null, null, null).size());
 
         when(trainingTypeDao.findAll()).thenReturn(List.of(type));
-        assertEquals(1, trainingService.getAllTrainingTypes("John.Doe", "pass2").size());
+        assertEquals(1, trainingService.getAllTrainingTypes().size());
     }
 }

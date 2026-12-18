@@ -1,3 +1,3 @@
 package com.epam.gym.dto.response;
 
-public record CredentialsResponse(String username, String password) {}
+public record CredentialsResponse(String username, String password, String token) {}

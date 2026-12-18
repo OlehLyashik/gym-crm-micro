@@ -16,6 +16,7 @@ import com.epam.gym.entity.User;
 import com.epam.gym.exception.AccessDeniedException;
 import com.epam.gym.exception.EntityNotFoundException;
 import com.epam.gym.exception.ValidationException;
+import com.epam.gym.security.JwtService;
 import com.epam.gym.util.CredentialsGenerator;
 import com.epam.gym.util.DtoMapper;
 import org.slf4j.Logger;
@@ -41,6 +42,7 @@ public class TraineeService {
     private final CredentialsGenerator credentialsGenerator;
     private final DtoMapper dtoMapper;
     private final GymMetricsService metricsService;
+    private final JwtService jwtService;
 
     public TraineeService(
             TraineeDao traineeDao,
@@ -49,7 +51,8 @@ public class TraineeService {
             AuthService authService,
             CredentialsGenerator credentialsGenerator,
             DtoMapper dtoMapper,
-            GymMetricsService metricsService
+            GymMetricsService metricsService,
+            JwtService jwtService
     ) {
         this.traineeDao = traineeDao;
         this.trainerDao = trainerDao;
@@ -58,6 +61,7 @@ public class TraineeService {
         this.credentialsGenerator = credentialsGenerator;
         this.dtoMapper = dtoMapper;
         this.metricsService = metricsService;
+        this.jwtService = jwtService;
     }
 
     @Transactional
@@ -78,14 +82,14 @@ public class TraineeService {
 
         traineeDao.save(trainee);
         metricsService.incrementTraineeRegistrations();
+        String token = jwtService.generateToken(username, "ROLE_TRAINEE");
         log.info("Created Trainee profile with username: {}", username);
-        return new CredentialsResponse(username, rawPassword);
+        return new CredentialsResponse(username, rawPassword, token);
     }
 
     @Transactional(readOnly = true)
-    public TraineeProfileResponse getByUsername(String authUsername, String authPassword, String targetUsername) {
-        Trainee authenticated = authService.authenticateTrainee(authUsername, authPassword);
-        if (targetUsername == null || !authenticated.getUser().getUsername().equals(targetUsername)) {
+    public TraineeProfileResponse getByUsername(String authUsername, String targetUsername) {
+        if (targetUsername == null || !authUsername.equals(targetUsername)) {
             throw new AccessDeniedException("Access denied to another trainee profile");
         }
         Trainee trainee = traineeDao.findByUsername(targetUsername)
@@ -94,15 +98,12 @@ public class TraineeService {
     }
 
     @Transactional
-    public UpdateTraineeProfileResponse updateProfile(
-            String authUsername,
-            String authPassword,
-            UpdateTraineeProfileRequest request
-    ) {
-        Trainee trainee = authService.authenticateTrainee(authUsername, authPassword);
-        if (!trainee.getUser().getUsername().equals(request.username())) {
+    public UpdateTraineeProfileResponse updateProfile(String authUsername, UpdateTraineeProfileRequest request) {
+        if (!authUsername.equals(request.username())) {
             throw new AccessDeniedException("Cannot update another trainee's profile");
         }
+        Trainee trainee = traineeDao.findByUsername(authUsername)
+                .orElseThrow(() -> new EntityNotFoundException("Trainee not found: " + authUsername));
 
         User user = trainee.getUser();
         user.setFirstName(request.firstName().trim());
@@ -117,11 +118,12 @@ public class TraineeService {
     }
 
     @Transactional
-    public void activateOrDeactivate(String authUsername, String authPassword, String targetUsername, boolean active) {
-        Trainee trainee = authService.authenticateTrainee(authUsername, authPassword);
-        if (!trainee.getUser().getUsername().equals(targetUsername)) {
+    public void activateOrDeactivate(String authUsername, String targetUsername, boolean active) {
+        if (!authUsername.equals(targetUsername)) {
             throw new AccessDeniedException("Access denied to modify another trainee status");
         }
+        Trainee trainee = traineeDao.findByUsername(authUsername)
+                .orElseThrow(() -> new EntityNotFoundException("Trainee not found: " + authUsername));
         Boolean current = trainee.getUser().getIsActive();
         if (Objects.equals(current, active)) {
             throw new ValidationException("Trainee is already in state isActive=" + active);
@@ -132,11 +134,12 @@ public class TraineeService {
     }
 
     @Transactional
-    public void deleteByUsername(String authUsername, String authPassword, String targetUsername) {
-        Trainee trainee = authService.authenticateTrainee(authUsername, authPassword);
-        if (!trainee.getUser().getUsername().equals(targetUsername)) {
+    public void deleteByUsername(String authUsername, String targetUsername) {
+        if (!authUsername.equals(targetUsername)) {
             throw new AccessDeniedException("Access denied to delete another trainee profile");
         }
+        Trainee trainee = traineeDao.findByUsername(authUsername)
+                .orElseThrow(() -> new EntityNotFoundException("Trainee not found: " + authUsername));
         traineeDao.delete(trainee);
         log.info("Hard-deleted Trainee profile and cascaded trainings for username: {}", authUsername);
     }
@@ -144,14 +147,14 @@ public class TraineeService {
     @Transactional
     public List<TrainerSummaryResponse> updateTrainersList(
             String authUsername,
-            String authPassword,
             String targetUsername,
             List<String> trainerUsernamesList
     ) {
-        Trainee trainee = authService.authenticateTrainee(authUsername, authPassword);
-        if (!trainee.getUser().getUsername().equals(targetUsername)) {
+        if (!authUsername.equals(targetUsername)) {
             throw new AccessDeniedException("Access denied to update another trainee's trainers");
         }
+        Trainee trainee = traineeDao.findByUsername(authUsername)
+                .orElseThrow(() -> new EntityNotFoundException("Trainee not found: " + authUsername));
 
         Set<String> trainerUsernames = new HashSet<>(trainerUsernamesList);
         List<Trainer> trainers = trainerDao.findByUsernames(trainerUsernames);

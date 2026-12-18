@@ -11,13 +11,13 @@ import com.epam.gym.dto.response.CredentialsResponse;
 import com.epam.gym.dto.response.TrainerProfileResponse;
 import com.epam.gym.dto.response.TrainerSummaryResponse;
 import com.epam.gym.dto.response.UpdateTrainerProfileResponse;
-import com.epam.gym.entity.Trainee;
 import com.epam.gym.entity.Trainer;
 import com.epam.gym.entity.TrainingType;
 import com.epam.gym.entity.User;
 import com.epam.gym.exception.AccessDeniedException;
 import com.epam.gym.exception.EntityNotFoundException;
 import com.epam.gym.exception.ValidationException;
+import com.epam.gym.security.JwtService;
 import com.epam.gym.util.CredentialsGenerator;
 import com.epam.gym.util.DtoMapper;
 import org.slf4j.Logger;
@@ -41,6 +41,7 @@ public class TrainerService {
     private final DtoMapper dtoMapper;
     private final TraineeDao traineeDao;
     private final GymMetricsService metricsService;
+    private final JwtService jwtService;
 
     public TrainerService(
             TrainerDao trainerDao,
@@ -50,7 +51,8 @@ public class TrainerService {
             CredentialsGenerator credentialsGenerator,
             DtoMapper dtoMapper,
             TraineeDao traineeDao,
-            GymMetricsService metricsService
+            GymMetricsService metricsService,
+            JwtService jwtService
     ) {
         this.trainerDao = trainerDao;
         this.trainingTypeDao = trainingTypeDao;
@@ -60,6 +62,7 @@ public class TrainerService {
         this.dtoMapper = dtoMapper;
         this.traineeDao = traineeDao;
         this.metricsService = metricsService;
+        this.jwtService = jwtService;
     }
 
     @Transactional
@@ -82,14 +85,14 @@ public class TrainerService {
 
         trainerDao.save(trainer);
         metricsService.incrementTrainerRegistrations();
+        String token = jwtService.generateToken(username, "ROLE_TRAINER");
         log.info("Created Trainer profile with username: {}", username);
-        return new CredentialsResponse(username, rawPassword);
+        return new CredentialsResponse(username, rawPassword, token);
     }
 
     @Transactional(readOnly = true)
-    public TrainerProfileResponse getByUsername(String authUsername, String authPassword, String targetUsername) {
-        Trainer authenticated = authService.authenticateTrainer(authUsername, authPassword);
-        if (targetUsername == null || !authenticated.getUser().getUsername().equals(targetUsername)) {
+    public TrainerProfileResponse getByUsername(String authUsername, String targetUsername) {
+        if (targetUsername == null || !authUsername.equals(targetUsername)) {
             throw new AccessDeniedException("Access denied to another trainer profile");
         }
         Trainer trainer = trainerDao.findByUsername(targetUsername)
@@ -98,15 +101,12 @@ public class TrainerService {
     }
 
     @Transactional
-    public UpdateTrainerProfileResponse updateProfile(
-            String authUsername,
-            String authPassword,
-            UpdateTrainerProfileRequest request
-    ) {
-        Trainer trainer = authService.authenticateTrainer(authUsername, authPassword);
-        if (!trainer.getUser().getUsername().equals(request.username())) {
+    public UpdateTrainerProfileResponse updateProfile(String authUsername, UpdateTrainerProfileRequest request) {
+        if (!authUsername.equals(request.username())) {
             throw new AccessDeniedException("Cannot update another trainer's profile");
         }
+        Trainer trainer = trainerDao.findByUsername(authUsername)
+                .orElseThrow(() -> new EntityNotFoundException("Trainer not found: " + authUsername));
 
         User user = trainer.getUser();
         user.setFirstName(request.firstName().trim());
@@ -119,11 +119,12 @@ public class TrainerService {
     }
 
     @Transactional
-    public void activateOrDeactivate(String authUsername, String authPassword, String targetUsername, boolean active) {
-        Trainer trainer = authService.authenticateTrainer(authUsername, authPassword);
-        if (!trainer.getUser().getUsername().equals(targetUsername)) {
+    public void activateOrDeactivate(String authUsername, String targetUsername, boolean active) {
+        if (!authUsername.equals(targetUsername)) {
             throw new AccessDeniedException("Access denied to modify another trainer status");
         }
+        Trainer trainer = trainerDao.findByUsername(authUsername)
+                .orElseThrow(() -> new EntityNotFoundException("Trainer not found: " + authUsername));
         Boolean current = trainer.getUser().getIsActive();
         if (Objects.equals(current, active)) {
             throw new ValidationException("Trainer is already in state isActive=" + active);
@@ -134,13 +135,8 @@ public class TrainerService {
     }
 
     @Transactional(readOnly = true)
-    public List<TrainerSummaryResponse> getNotAssignedToTrainee(
-            String authUsername,
-            String authPassword,
-            String targetTraineeUsername
-    ) {
-        Trainee trainee = authService.authenticateTrainee(authUsername, authPassword);
-        if (!trainee.getUser().getUsername().equals(targetTraineeUsername)) {
+    public List<TrainerSummaryResponse> getNotAssignedToTrainee(String authUsername, String targetTraineeUsername) {
+        if (!authUsername.equals(targetTraineeUsername)) {
             throw new AccessDeniedException("Access denied to view unassigned trainers for another trainee");
         }
         return trainerDao.findNotAssignedToTrainee(targetTraineeUsername).stream()

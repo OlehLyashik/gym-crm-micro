@@ -49,4 +49,20 @@ class TransactionLoggingFilterTest {
         assertEquals("{\"oldPassword\":\"***\",\"newPassword\":\"***\"}", masked);
         assertEquals("", TransactionLoggingFilter.maskSensitiveData(null));
     }
+
+    @Test
+    void maskSensitiveData_shouldHideJwtTokens() {
+        String masked = TransactionLoggingFilter.maskSensitiveData(
+                "{\"token\":\"aaa.bbb.ccc\",\"tokenType\":\"Bearer\"}");
+
+        assertEquals("{\"token\":\"***\",\"tokenType\":\"Bearer\"}", masked);
+    }
+
+    @Test
+    void maskSensitiveData_shouldHandleEscapedQuotesInsideValues() {
+        String masked = TransactionLoggingFilter.maskSensitiveData(
+                "{\"password\":\"ab\\\"cd\",\"token\":\"jwt.value\"}");
+
+        assertEquals("{\"password\":\"***\",\"token\":\"***\"}", masked);
+    }
 }
