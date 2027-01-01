@@ -9,12 +9,15 @@ import com.epam.gym.dto.request.AddTrainingRequest;
 import com.epam.gym.entity.*;
 import com.epam.gym.exception.AccessDeniedException;
 import com.epam.gym.util.DtoMapper;
+import com.epam.gym.workload.ActionType;
+import com.epam.gym.workload.WorkloadEvent;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -32,13 +35,15 @@ class TrainingServiceTest {
     @Mock private TrainerDao trainerDao;
     @Mock private TrainingTypeDao trainingTypeDao;
 
+    @Mock private ApplicationEventPublisher events;
+
     private TrainingService trainingService;
 
     @BeforeEach
     void setUp() {
         trainingService = new TrainingService(
                 trainingDao, traineeDao, trainerDao, trainingTypeDao,
-                new DtoMapper(), new GymMetricsService(new SimpleMeterRegistry())
+                new DtoMapper(), new GymMetricsService(new SimpleMeterRegistry()), events
         );
     }
 
@@ -57,6 +62,8 @@ class TrainingServiceTest {
         trainingService.addTraining("Oleh.Liashyk",
                 new AddTrainingRequest("Oleh.Liashyk", "John.Doe", "Morning Cardio", LocalDate.of(2026, 12, 4), 60));
         verify(trainingDao).save(any(Training.class));
+        verify(events).publishEvent(new WorkloadEvent("John.Doe", "John", "Doe", true,
+                LocalDate.of(2026, 12, 4), 60, ActionType.ADD));
 
         assertThrows(AccessDeniedException.class, () -> trainingService.addTraining("Stranger",
                 new AddTrainingRequest("Oleh.Liashyk", "John.Doe", "Morning Cardio", LocalDate.now(), 60)));

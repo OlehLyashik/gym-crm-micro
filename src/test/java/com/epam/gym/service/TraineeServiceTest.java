@@ -17,7 +17,12 @@ import com.epam.gym.exception.ValidationException;
 import com.epam.gym.security.JwtService;
 import com.epam.gym.util.CredentialsGenerator;
 import com.epam.gym.util.DtoMapper;
+import com.epam.gym.workload.ActionType;
+import com.epam.gym.workload.WorkloadEvent;
+import com.epam.gym.entity.Training;
+import org.springframework.context.ApplicationEventPublisher;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -42,17 +47,19 @@ class TraineeServiceTest {
     @Mock private TraineeDao traineeDao;
     @Mock private TrainerDao trainerDao;
     @Mock private UserDao userDao;
-    @Mock private AuthService authService;
+    @Mock private PasswordEncoder passwordEncoder;
     @Mock private CredentialsGenerator credentialsGenerator;
+
+    @Mock private ApplicationEventPublisher events;
 
     private TraineeService traineeService;
 
     @BeforeEach
     void setUp() {
         traineeService = new TraineeService(
-                traineeDao, trainerDao, userDao, authService, credentialsGenerator,
+                traineeDao, trainerDao, userDao, passwordEncoder, credentialsGenerator,
                 new DtoMapper(), new GymMetricsService(new SimpleMeterRegistry()),
-                new JwtService(SECRET, 60_000L)
+                new JwtService(SECRET, 60_000L), events
         );
     }
 
@@ -66,7 +73,7 @@ class TraineeServiceTest {
     void createProfile_shouldReturnGeneratedCredentialsAndToken() {
         when(credentialsGenerator.generateUsername(eq("Oleh"), eq("Liashyk"), any())).thenReturn("Oleh.Liashyk");
         when(credentialsGenerator.generatePassword()).thenReturn("Pass123456");
-        when(authService.hashPassword("Pass123456")).thenReturn("$2a$10$hashed");
+        when(passwordEncoder.encode("Pass123456")).thenReturn("$2a$10$hashed");
         when(traineeDao.save(any(Trainee.class))).thenAnswer(inv -> inv.getArgument(0));
 
         CredentialsResponse res = traineeService.createProfile(
@@ -75,6 +82,27 @@ class TraineeServiceTest {
         assertEquals("Oleh.Liashyk", res.username());
         assertNotNull(res.token());
         verify(traineeDao).save(any(Trainee.class));
+    }
+
+    @Test
+    void delete_shouldCancelOnlyUpcomingTrainings() {
+        Trainee trainee = buildTrainee("Oleh.Liashyk", true);
+        Trainer trainer = new Trainer();
+        trainer.setUser(new User("John", "Doe", "John.Doe", "1", true));
+        for (LocalDate date : List.of(LocalDate.now().minusDays(1), LocalDate.now().plusDays(1))) {
+            Training training = new Training();
+            training.setTrainer(trainer);
+            training.setTrainingDate(date);
+            training.setTrainingDuration(60);
+            trainee.getTrainings().add(training);
+        }
+        when(traineeDao.findByUsername("Oleh.Liashyk")).thenReturn(Optional.of(trainee));
+
+        traineeService.deleteByUsername("Oleh.Liashyk", "Oleh.Liashyk");
+
+        verify(events).publishEvent(new WorkloadEvent("John.Doe", "John", "Doe", true,
+                LocalDate.now().plusDays(1), 60, ActionType.DELETE));
+        verifyNoMoreInteractions(events);
     }
 
     @Test

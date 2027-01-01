@@ -2,6 +2,42 @@
 
 REST API for a gym CRM (trainees, trainers, trainings). Built with Spring Boot 3, Spring Data JPA, Spring Security with JWT Bearer tokens, brute force protection, Actuator health indicators and Micrometer Prometheus metrics. Environments are configured with Spring profiles (`local`, `dev`, `stg`, `prod`).
 
+## Microservices
+
+| Directory | Service | Port |
+|---|---|---|
+| `discovery-server/` | Eureka discovery server | 8761 |
+| `.` (root) | Main gym CRM | 8080 |
+| `trainer-workload-service/` | Monthly workload of trainers (in-memory H2) | 8081 |
+
+Start each one in its own terminal, in this order:
+
+```bash
+mvn -f discovery-server/pom.xml spring-boot:run
+mvn -f trainer-workload-service/pom.xml spring-boot:run
+mvn spring-boot:run
+```
+
+`JWT_SECRET` and `EUREKA_URL` must match between the services. Registration in Eureka can take up to a minute after start.
+
+### Workload API (port 8081, Bearer token required)
+
+| Method | Path | Who | Description |
+|---|---|---|---|
+| `POST` | `/api/v1/workloads` | service token (`ROLE_SERVICE`) | Add or delete training duration |
+| `GET` | `/api/v1/workloads/{username}` | the trainer or a service | Summary by years and months |
+| `GET` | `/api/v1/workloads/{username}/years/{year}/months/{month}` | the trainer or a service | One month |
+
+Swagger UI: `http://localhost:8081/swagger-ui.html`.
+
+Durations are in minutes. The workload service does not know about logout: a trainer token stays valid there until it expires.
+
+### When is a training deleted?
+There is no endpoint for deleting a single training. Trainings are removed when a trainee profile is deleted (cascade). Only trainings dated today or later are reported as `DELETE`; past ones were really worked and stay counted.
+
+### Failure handling
+The main service reports a change after its database commit, through a Resilience4j circuit breaker. If the workload service is unavailable, the user request still succeeds and the lost update is logged with its `transactionId`. It is not retried, and the workload data is lost on restart of the workload service.
+
 ## Requirements
 - Java 21
 - Maven 3.9+
@@ -91,7 +127,7 @@ In PowerShell use `curl.exe` instead of `curl`, or use Swagger UI.
 - **Login.** `AuthService` authenticates through Spring Security's `AuthenticationManager` (`CustomUserDetailsService` + BCrypt). Inactive accounts cannot log in.
 - **JWT.** Signed with an HMAC key from `JWT_SECRET`. The token contains the username (`sub`) and the role (`ROLE_TRAINEE` or `ROLE_TRAINER`) and expires after `JWT_EXPIRATION_MS`.
 - **Brute force protection.** After 3 failed logins the user is locked for 5 minutes and gets `423 Locked`. User names are compared case-insensitively. A successful login resets the counter, and failures older than the lock duration are forgotten.
-- **Logout.** The token is put on an in-memory blacklist until it expires. Requests with a blacklisted token get `401`.
+- **Logout.** The token is put on an in-memory blacklist until it expires. Requests with a blacklisted token get `401`, and so does a logout without a valid token.
 - **Access rules.** A user can read and change only their own data (`403` otherwise).
 - **CORS.** Allowed origins come from `CORS_ALLOWED_ORIGINS`. Allowed methods: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`. Allowed headers: `Authorization`, `Content-Type`, `X-Transaction-Id`.
 - **Stateless.** No HTTP sessions and no CSRF tokens.
@@ -142,7 +178,7 @@ Public endpoints:
 `GET /actuator/metrics` requires a Bearer token.
 
 ## Known limitations
-- Brute force counters and the token blacklist are kept in memory. They are reset on restart and are not shared between several instances.
+- Brute force counters and the token blacklist are kept in memory. They are reset on restart and are not shared between several instances. Horizontal scaling needs `LoginAttemptTracker` and `TokenBlacklist` implementations backed by a shared store (for example Redis).
 - The H2 console is enabled only in the `local` profile.
 - There are no database migrations for `stg` and `prod` (see Profiles).
 

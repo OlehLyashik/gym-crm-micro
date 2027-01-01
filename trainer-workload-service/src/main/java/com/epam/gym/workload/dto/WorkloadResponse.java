@@ -1,0 +1,16 @@
+package com.epam.gym.workload.dto;
+
+import java.util.List;
+
+/** Monthly summary of a trainer. Durations are in minutes, as in the main service. */
+public record WorkloadResponse(
+        String trainerUsername,
+        String trainerFirstName,
+        String trainerLastName,
+        boolean trainerStatus,
+        List<YearSummary> years
+) {
+    public record YearSummary(int year, List<MonthSummary> months) {}
+
+    public record MonthSummary(int month, long trainingSummaryDuration) {}
+}

@@ -19,11 +19,16 @@ import com.epam.gym.exception.ValidationException;
 import com.epam.gym.security.JwtService;
 import com.epam.gym.util.CredentialsGenerator;
 import com.epam.gym.util.DtoMapper;
+import com.epam.gym.workload.ActionType;
+import com.epam.gym.workload.WorkloadEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -38,30 +43,33 @@ public class TraineeService {
     private final TraineeDao traineeDao;
     private final TrainerDao trainerDao;
     private final UserDao userDao;
-    private final AuthService authService;
+    private final PasswordEncoder passwordEncoder;
     private final CredentialsGenerator credentialsGenerator;
     private final DtoMapper dtoMapper;
     private final GymMetricsService metricsService;
     private final JwtService jwtService;
+    private final ApplicationEventPublisher events;
 
     public TraineeService(
             TraineeDao traineeDao,
             TrainerDao trainerDao,
             UserDao userDao,
-            AuthService authService,
+            PasswordEncoder passwordEncoder,
             CredentialsGenerator credentialsGenerator,
             DtoMapper dtoMapper,
             GymMetricsService metricsService,
-            JwtService jwtService
+            JwtService jwtService,
+            ApplicationEventPublisher events
     ) {
         this.traineeDao = traineeDao;
         this.trainerDao = trainerDao;
         this.userDao = userDao;
-        this.authService = authService;
+        this.passwordEncoder = passwordEncoder;
         this.credentialsGenerator = credentialsGenerator;
         this.dtoMapper = dtoMapper;
         this.metricsService = metricsService;
         this.jwtService = jwtService;
+        this.events = events;
     }
 
     @Transactional
@@ -72,7 +80,7 @@ public class TraineeService {
 
         String username = credentialsGenerator.generateUsername(request.firstName(), request.lastName(), userDao::existsByUsername);
         String rawPassword = credentialsGenerator.generatePassword();
-        String hashedPassword = authService.hashPassword(rawPassword);
+        String hashedPassword = passwordEncoder.encode(rawPassword);
 
         User user = new User(request.firstName().trim(), request.lastName().trim(), username, hashedPassword, true);
         Trainee trainee = new Trainee();
@@ -140,6 +148,12 @@ public class TraineeService {
         }
         Trainee trainee = traineeDao.findByUsername(authUsername)
                 .orElseThrow(() -> new EntityNotFoundException("Trainee not found: " + authUsername));
+        // Deleting a trainee cancels the sessions that have not taken place yet.
+        // Past sessions were really worked, so they stay in the trainers' summaries.
+        LocalDate today = LocalDate.now();
+        trainee.getTrainings().stream()
+                .filter(training -> !training.getTrainingDate().isBefore(today))
+                .forEach(training -> events.publishEvent(WorkloadEvent.of(training, ActionType.DELETE)));
         traineeDao.delete(trainee);
         log.info("Hard-deleted Trainee profile and cascaded trainings for username: {}", authUsername);
     }

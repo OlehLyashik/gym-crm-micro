@@ -15,8 +15,11 @@ import com.epam.gym.entity.Training;
 import com.epam.gym.exception.AccessDeniedException;
 import com.epam.gym.exception.EntityNotFoundException;
 import com.epam.gym.util.DtoMapper;
+import com.epam.gym.workload.ActionType;
+import com.epam.gym.workload.WorkloadEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,6 +37,7 @@ public class TrainingService {
     private final TrainingTypeDao trainingTypeDao;
     private final DtoMapper dtoMapper;
     private final GymMetricsService metricsService;
+    private final ApplicationEventPublisher events;
 
     public TrainingService(
             TrainingDao trainingDao,
@@ -41,7 +45,8 @@ public class TrainingService {
             TrainerDao trainerDao,
             TrainingTypeDao trainingTypeDao,
             DtoMapper dtoMapper,
-            GymMetricsService metricsService
+            GymMetricsService metricsService,
+            ApplicationEventPublisher events
     ) {
         this.trainingDao = trainingDao;
         this.traineeDao = traineeDao;
@@ -49,6 +54,7 @@ public class TrainingService {
         this.trainingTypeDao = trainingTypeDao;
         this.dtoMapper = dtoMapper;
         this.metricsService = metricsService;
+        this.events = events;
     }
 
     @Transactional
@@ -73,6 +79,7 @@ public class TrainingService {
         training.setTrainingDuration(request.trainingDuration());
 
         trainingDao.save(training);
+        events.publishEvent(WorkloadEvent.of(training, ActionType.ADD));
         metricsService.incrementTrainingsCreated();
         log.info("Added Training '{}' between trainee {} and trainer {}",
                 request.trainingName(), request.traineeUsername(), request.trainerUsername());
